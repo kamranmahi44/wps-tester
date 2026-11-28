@@ -1,0 +1,3 @@
+Server IP : 84.12.159.60
+SSH User  : ubuntu
+Subnet    : 192.168.42.1 / 192.168.42.10
