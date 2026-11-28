@@ -1,1 +1,208 @@
-<!DOCTYPE html><html><head><meta charset="UTF-8"><title>NavyLink</title></head><body><h1>NavyLink Hub</h1></body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Personal Network &amp; Router Diagnostic Hub</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    body { font-family: 'Inter', sans-serif; background-color: #050c1d; color: #e2e8f0; overflow-x: hidden; }
+    .font-mono-code { font-family: 'JetBrains Mono', monospace; }
+  </style>
+</head>
+<body class="min-h-screen bg-[#050c1d] text-slate-100 p-4 sm:p-6">
+  <div class="max-w-5xl mx-auto space-y-5">
+
+    <!-- Header -->
+    <header class="rounded-2xl border border-sky-800/60 bg-[#08132c] p-5 flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <h1 class="text-xl sm:text-2xl font-bold text-white flex items-center gap-2">
+          <span id="status-dot" class="inline-block w-3 h-3 rounded-full bg-sky-400"></span>
+          Personal Network Diagnostic Hub
+        </h1>
+        <p id="status-text" class="text-xs sm:text-sm text-slate-400 mt-1">Standalone Browser Mode • Ready for ONT &amp; Router Checks</p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" onclick="runAllChecks()" class="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-xs sm:text-sm font-semibold text-slate-950">
+          Run Live Check
+        </button>
+        <button type="button" id="auto-btn" onclick="toggleAuto()" class="px-4 py-2 rounded-xl border border-sky-500/50 text-xs sm:text-sm font-semibold text-sky-300">
+          Auto: OFF
+        </button>
+      </div>
+    </header>
+
+    <!-- Add Endpoint / Node -->
+    <section class="rounded-2xl border border-sky-900/70 bg-[#08132c] p-5 space-y-3">
+      <div class="text-xs sm:text-sm font-semibold text-sky-300">Add / Test Target (ONT, Router, or URL)</div>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <input id="target-label" type="text" placeholder="Label (e.g. Main ONT / Router 1)" class="rounded-xl bg-[#040917] border border-sky-900 px-3 py-2 text-xs sm:text-sm text-white outline-none" />
+        <input id="target-url" type="text" placeholder="URL or IP (e.g. http://192.168.1.1)" class="rounded-xl bg-[#040917] border border-sky-900 px-3 py-2 text-xs sm:text-sm text-white font-mono-code outline-none" />
+        <button type="button" onclick="addTarget()" class="rounded-xl bg-emerald-500 hover:bg-emerald-400 px-4 py-2 text-xs sm:text-sm font-semibold text-slate-950">
+          + Save &amp; Check
+        </button>
+      </div>
+    </section>
+
+    <!-- Targets Grid -->
+    <section id="targets-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></section>
+
+    <!-- Live Diagnostic Log -->
+    <section class="rounded-2xl border border-sky-900/70 bg-[#08132c] p-5 space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-sm font-semibold text-sky-300">Live Diagnostic Log</h2>
+        <button type="button" onclick="clearLog()" class="text-xs text-slate-400 hover:text-rose-400">Clear Log</button>
+      </div>
+      <div id="diag-log" class="font-mono-code text-xs bg-[#040917] border border-sky-900/80 rounded-xl p-3 h-44 overflow-y-auto space-y-1 text-slate-300">
+        <div>[Ready] Add your ONT or router address and press Run Live Check.</div>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'kamran_diag_targets_v1';
+    let targets = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+    let autoTimer = null;
+
+    function saveTargets() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(targets));
+    }
+
+    function logLine(msg, tone = 'text-slate-300') {
+      const box = document.getElementById('diag-log');
+      const time = new Date().toLocaleTimeString();
+      const row = document.createElement('div');
+      row.className = tone;
+      row.textContent = `[${time}] ${msg}`;
+      box.appendChild(row);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function clearLog() {
+      document.getElementById('diag-log').innerHTML = '';
+    }
+
+    function normalizeUrl(raw) {
+      const val = (raw || '').trim();
+      if (!val) return '';
+      if (/^https?:\/\//i.test(val)) return val;
+      return `http://${val}`;
+    }
+
+    function addTarget() {
+      const labelEl = document.getElementById('target-label');
+      const urlEl = document.getElementById('target-url');
+      const label = labelEl.value.trim() || 'Network Node';
+      const url = normalizeUrl(urlEl.value);
+      if (!url) return;
+
+      targets.unshift({ id: Date.now(), label, url, latency: '-', state: 'Pending' });
+      saveTargets();
+      labelEl.value = '';
+      urlEl.value = '';
+      renderTargets();
+      probeTarget(0);
+    }
+
+    function removeTarget(idx) {
+      targets.splice(idx, 1);
+      saveTargets();
+      renderTargets();
+    }
+
+    function renderTargets() {
+      const grid = document.getElementById('targets-grid');
+      if (!targets.length) {
+        grid.innerHTML = '<div class="col-span-full rounded-2xl border border-sky-900/60 bg-[#08132c] p-5 text-xs text-slate-400">No targets saved yet. Add an ONT, router, or test endpoint above.</div>';
+        return;
+      }
+
+      grid.innerHTML = targets.map((t, idx) => {
+        const badgeClass =
+          t.state === 'Reachable' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40' :
+          t.state === 'Unreachable / Blocked' ? 'bg-rose-500/15 text-rose-300 border-rose-500/40' :
+          'bg-sky-500/15 text-sky-300 border-sky-500/40';
+
+        return `
+          <div class="rounded-2xl border border-sky-900/70 bg-[#08132c] p-4 space-y-3">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <h3 class="font-bold text-white text-base">${t.label}</h3>
+                <p class="font-mono-code text-xs text-sky-300 break-all">${t.url}</p>
+              </div>
+              <span class="px-2.5 py-0.5 rounded-full text-xs border ${badgeClass}">${t.state}</span>
+            </div>
+            <div class="flex items-center justify-between text-xs text-slate-400 pt-1 border-t border-sky-900/50">
+              <span class="font-mono-code">Response: <strong class="text-white">${t.latency}</strong></span>
+              <div class="flex gap-3">
+                <button type="button" onclick="probeTarget(${idx})" class="text-sky-400 hover:underline">Test Now</button>
+                <button type="button" onclick="removeTarget(${idx})" class="text-rose-400 hover:underline">Delete</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function probeTarget(idx) {
+      const t = targets[idx];
+      if (!t) return;
+      const start = performance.now();
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3500);
+
+      try {
+        await fetch(t.url, { mode: 'no-cors', cache: 'no-store', signal: controller.signal });
+        const ms = Math.round(performance.now() - start);
+        t.latency = `${ms} ms`;
+        t.state = 'Reachable';
+        logLine(`${t.label} (${t.url}) -> Reachable in ${ms} ms`, 'text-emerald-300');
+      } catch (err) {
+        const ms = Math.round(performance.now() - start);
+        t.latency = `${ms} ms`;
+        t.state = 'Unreachable / Blocked';
+        logLine(`${t.label} (${t.url}) -> No response / Mixed-content block (${ms} ms)`, 'text-amber-300');
+      } finally {
+        clearTimeout(timeout);
+        saveTargets();
+        renderTargets();
+      }
+    }
+
+    async function runAllChecks() {
+      const dot = document.getElementById('status-dot');
+      const statusText = document.getElementById('status-text');
+      dot.className = 'inline-block w-3 h-3 rounded-full bg-amber-400 animate-ping';
+      statusText.textContent = 'Running diagnostic checks...';
+
+      for (let i = 0; i < targets.length; i++) {
+        await probeTarget(i);
+      }
+
+      dot.className = 'inline-block w-3 h-3 rounded-full bg-emerald-400';
+      statusText.textContent = `Last check completed at ${new Date().toLocaleTimeString()}`;
+    }
+
+    function toggleAuto() {
+      const btn = document.getElementById('auto-btn');
+      if (autoTimer) {
+        clearInterval(autoTimer);
+        autoTimer = null;
+        btn.textContent = 'Auto: OFF';
+        logLine('Auto-check paused.', 'text-slate-400');
+      } else {
+        btn.textContent = 'Auto: ON (10s)';
+        logLine('Auto-check started (every 10s).', 'text-sky-300');
+        runAllChecks();
+        autoTimer = setInterval(runAllChecks, 10000);
+      }
+    }
+
+    renderTargets();
+  </script>
+</body>
+</html>
